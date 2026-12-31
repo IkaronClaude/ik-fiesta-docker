@@ -1,0 +1,20 @@
+# Adds this repo's SQL scripts to an SQL image you already run, and keeps its
+# SQL Server version. A newer SQL Server upgrades the database files on its first
+# start and there is no way back, so changing the version is a decision of its own.
+#
+#   docker build -f Dockerfile.sql.addon --build-arg BASE=<your image> -t <new tag> .
+ARG BASE=fiesta-sql-runtime:linux
+FROM ${BASE}
+
+USER root
+COPY --chmod=755 setup-sql.sh backup-sql.sh healthcheck-sql.sh /usr/local/bin/
+
+ENV ACCEPT_EULA=Y \
+    RESTORE_DBS=auto \
+    DB_RECOVERY_MODEL=SIMPLE \
+    BACKUP_INTERVAL_MINUTES=60 \
+    BACKUP_KEEP_HOURS=48 \
+    BACKUP_KEEP_DAYS=30
+
+ENTRYPOINT []
+CMD ["/bin/bash", "/usr/local/bin/setup-sql.sh"]

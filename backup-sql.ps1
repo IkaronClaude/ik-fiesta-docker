@@ -58,11 +58,29 @@ function Invoke-Sql([string]$query) {
     , @($said | Where-Object { $_ -and $_.Trim() } | ForEach-Object { $_.Trim() })
 }
 
+# After a start SQL Server answers before all databases can be opened (error 904),
+# msdb included. Opens each one; waits up to five minutes.
+function Wait-Open {
+    for ($i = 1; $i -le 60; $i++) {
+        $script:quiet = $true
+        $ok = $null -ne (Invoke-Sql ("DECLARE @s nvarchar(max) = N'SELECT TOP 1 1 FROM msdb.dbo.backupset; '; " +
+            "SELECT @s += N'SELECT TOP 1 1 FROM ' + QUOTENAME(name) + N'.sys.objects; ' " +
+            "FROM sys.databases WHERE database_id > 4 AND state IN (0, 2, 3); EXEC (@s)"))
+        $script:quiet = $false
+        if ($ok) { return }
+        if ($i -eq 1) { Write-Log 'waiting for all databases to open...' }
+        Start-Sleep -Seconds 5
+    }
+    Write-Log 'WARN: not all databases can be opened, going on with the others.'
+}
+
 # FULL keeps every change in the log until a LOG backup is made. Without those
 # the log grows until the disk is full, so SIMPLE is the default here.
 function Set-Model {
     if ($model -eq 'KEEP') { Write-Log 'DB_RECOVERY_MODEL=KEEP -- recovery models left as they are.'; return $true }
     if ($model -notin 'SIMPLE', 'FULL') { Write-Log "ERROR: DB_RECOVERY_MODEL must be SIMPLE, FULL or KEEP, not '$model'"; return $false }
+    Wait-Open
+    $failed = $false
     $rows = Invoke-Sql ("SELECT d.name, d.recovery_model_desc, " +
         "CASE WHEN EXISTS (SELECT 1 FROM msdb.dbo.backupset b " +
         "JOIN msdb.dbo.backupmediafamily m ON m.media_set_id = b.media_set_id " +
@@ -80,7 +98,7 @@ function Set-Model {
             continue
         }
         $name = $db.Replace(']', ']]')
-        if ($null -eq (Invoke-Sql "ALTER DATABASE [$name] SET RECOVERY $model")) { continue }
+        if ($null -eq (Invoke-Sql "ALTER DATABASE [$name] SET RECOVERY $model")) { $failed = $true; continue }
         Write-Log "'$db': recovery model $have -> $model."
         # The old log is not needed any more: give the space back once.
         if ($model -eq 'SIMPLE') {
@@ -91,7 +109,7 @@ function Set-Model {
     if ($model -eq 'FULL' -and $pitDays -eq 0) {
         Write-Log 'DB_RECOVERY_MODEL=FULL: this image makes NO log backups. Schedule BACKUP LOG yourself or the logs fill the disk.'
     }
-    $true
+    -not $failed
 }
 
 # Everything of the last BACKUP_KEEP_HOURS, then the first of each day for
@@ -234,6 +252,7 @@ function Backup-All {
     $edition = Invoke-Sql "SELECT CAST(SERVERPROPERTY('EngineEdition') AS int)"
     if ($null -eq $edition) { return $false }
     if ($edition[0] -ne '4') { $options += ', COMPRESSION' }
+    Wait-Open
     $dbs = Invoke-Sql 'SELECT name FROM sys.databases WHERE database_id > 4 AND state = 0 AND source_database_id IS NULL ORDER BY name'
     if ($null -eq $dbs) { return $false }
     $done = 0; $failed = 0

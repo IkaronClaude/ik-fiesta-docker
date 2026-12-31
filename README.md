@@ -405,6 +405,7 @@ the SQL and proxy images.
 |-- start.sh / start.ps1                 # entrypoints
 |-- setup-sql.sh / setup-sql.ps1         # SQL .bak auto-restore
 |-- backup-sql.sh / backup-sql.ps1       # recovery model + scheduled backups
+|-- Dockerfile.sql.addon                 # the SQL scripts on top of an SQL image you already run
 |-- build*.sh / build*.ps1               # local build wrappers
 |-- combine-manifest.sh                  # stitch multi-arch manifest
 |-- gen-proxy-config.sh / .ps1           # derive PROXY_ROUTES from ServerInfo.txt

@@ -49,17 +49,42 @@ stamp_of() { local s="${1%.bak}"; s="${s%_log.trn}"; s="${s: -15}"; date -d "${s
 # runs a statement; prints what SQL Server said only when it failed
 run_sql() { local said; said="$(sql "$1" 2>&1)" || { log "SQL Server: ${said}"; return 1; }; }
 
+# After a start SQL Server answers before all databases can be opened (error 904),
+# msdb included. Opens each one; waits up to five minutes.
+wait_open() {
+    local i
+    for i in $(seq 1 60); do
+        sql "DECLARE @s nvarchar(max) = N'SELECT TOP 1 1 FROM msdb.dbo.backupset; ';
+             SELECT @s += N'SELECT TOP 1 1 FROM ' + QUOTENAME(name) + N'.sys.objects; '
+             FROM sys.databases WHERE database_id > 4 AND state IN (0, 2, 3);
+             EXEC (@s)" > /dev/null 2>&1 && return 0
+        [ "${i}" -gt 1 ] || log "waiting for all databases to open..."
+        sleep 5
+    done
+    log "WARN: not all databases can be opened, going on with the others."
+}
+
 user_dbs() { sql "SELECT name FROM sys.databases WHERE database_id > 4 AND state = 0 AND source_database_id IS NULL ORDER BY name"; }
 
 # FULL keeps every change in the log until a LOG backup is made. Without those
 # the log grows until the disk is full, so SIMPLE is the default here.
 set_model() {
-    local want="${DB_RECOVERY_MODEL^^}" db model chain log_name
+    local want="${DB_RECOVERY_MODEL^^}" db model chain log_name rows failed=0
     case "${want}" in
         KEEP) log "DB_RECOVERY_MODEL=KEEP -- recovery models left as they are."; return 0 ;;
         SIMPLE|FULL) ;;
         *) log "ERROR: DB_RECOVERY_MODEL must be SIMPLE, FULL or KEEP, not '${DB_RECOVERY_MODEL}'"; return 2 ;;
     esac
+    wait_open
+    rows="$(sql "SELECT d.name, d.recovery_model_desc,
+                    CASE WHEN EXISTS (SELECT 1 FROM msdb.dbo.backupset b
+                                      JOIN msdb.dbo.backupmediafamily m ON m.media_set_id = b.media_set_id
+                                      WHERE b.database_name = d.name AND b.type = 'L'
+                                      AND m.physical_device_name NOT LIKE N'%[_]log.trn%'
+                                      AND b.backup_finish_date > DATEADD(day, -30, GETDATE())) THEN 1 ELSE 0 END,
+                    (SELECT TOP 1 f.name FROM sys.master_files f WHERE f.database_id = d.database_id AND f.type = 1)
+                  FROM sys.databases d WHERE d.database_id > 4 AND d.state = 0 AND d.source_database_id IS NULL")" \
+        || { log "ERROR: cannot list the databases: ${rows}"; return 1; }
     while IFS='|' read -r db model chain log_name; do
         [ -n "${db}" ] || continue
         [ "${model}" = "${want}" ] && continue
@@ -72,6 +97,7 @@ set_model() {
             log "'${db}': recovery model ${model} -> ${want}."
         else
             log "WARN: could not set '${db}' to ${want}."
+            failed=1
             continue
         fi
         # The old log is not needed any more: give the space back once.
@@ -79,16 +105,9 @@ set_model() {
             local shrink="CHECKPOINT; DBCC SHRINKFILE(N'${log_name//\'/\'\'}', 64) WITH NO_INFOMSGS;"
             run_sql "USE [${db//]/]]}]; ${shrink} ${shrink}" || log "WARN: could not shrink the log of '${db}'."
         fi
-    done < <(sql "SELECT d.name, d.recovery_model_desc,
-                    CASE WHEN EXISTS (SELECT 1 FROM msdb.dbo.backupset b
-                                      JOIN msdb.dbo.backupmediafamily m ON m.media_set_id = b.media_set_id
-                                      WHERE b.database_name = d.name AND b.type = 'L'
-                                      AND m.physical_device_name NOT LIKE N'%[_]log.trn%'
-                                      AND b.backup_finish_date > DATEADD(day, -30, GETDATE())) THEN 1 ELSE 0 END,
-                    (SELECT TOP 1 f.name FROM sys.master_files f WHERE f.database_id = d.database_id AND f.type = 1)
-                  FROM sys.databases d WHERE d.database_id > 4 AND d.state = 0 AND d.source_database_id IS NULL")
+    done <<< "${rows}"
     [ "${want}" = FULL ] && [ "${POINT_IN_TIME_DAYS}" -eq 0 ] && log "DB_RECOVERY_MODEL=FULL: this image makes NO log backups. Schedule BACKUP LOG yourself or the logs fill the disk."
-    return 0
+    return "${failed}"
 }
 
 # Everything of the last BACKUP_KEEP_HOURS, then the first of each day for
@@ -227,6 +246,7 @@ backup_all() {
     fi
     # Express (edition 4) cannot compress backups
     [ "$(sql "SELECT CAST(SERVERPROPERTY('EngineEdition') AS int)" | tr -d '[:space:]')" = 4 ] || opts+=", COMPRESSION"
+    wait_open
     dbs="$(user_dbs)" || { log "ERROR: cannot list the databases."; return 1; }
     while IFS= read -r db; do
         [ -n "${db}" ] || continue
