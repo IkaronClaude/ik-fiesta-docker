@@ -36,6 +36,8 @@ spec:
               valueFrom: { secretKeyRef: { name: fiesta-sql, key: SA_PASSWORD } }
             - name: MSSQL_SA_PASSWORD
               valueFrom: { secretKeyRef: { name: fiesta-sql, key: SA_PASSWORD } }
+          # Backs up hourly to /var/opt/mssql/auto-backup (see README "Backups").
+          # That is on the data PVC: mount another volume there if you can.
           ports: [{ containerPort: 1433 }]
           volumeMounts:
             - { name: data, mountPath: /var/opt/mssql }

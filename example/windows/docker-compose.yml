@@ -87,6 +87,13 @@ services:
       # loud error if the operator forgets to set SA_PASSWORD AND keeps the
       # `bundled-sql` profile active.
       SA_PASSWORD: "${SA_PASSWORD:-}"
+      DB_RECOVERY_MODEL: "${DB_RECOVERY_MODEL:-SIMPLE}"
+      BACKUP_INTERVAL_MINUTES: "${BACKUP_INTERVAL_MINUTES:-60}"
+      BACKUP_KEEP_HOURS: "${BACKUP_KEEP_HOURS:-48}"
+      BACKUP_KEEP_DAYS: "${BACKUP_KEEP_DAYS:-30}"
+      POINT_IN_TIME_DAYS: "${POINT_IN_TIME_DAYS:-0}"
+      LOG_BACKUP_MINUTES: "${LOG_BACKUP_MINUTES:-5}"
+      BACKUP_OUT_DIR: C:\sql-backups
     volumes:
       # Host bind mount on purpose -- NOT a named volume. A named volume
       # is wiped by `docker compose down -v`; a bind mount survives every
@@ -94,6 +101,8 @@ services:
       # manually. See ../README.md "Database persistence".
       - ${SQL_DATA_DIR:-./sql-data}:C:\sql-data
       - ${FIESTA_SERVER:?FIESTA_SERVER not set. Copy .env.example to .env and edit.}/Databases:C:\backups:ro
+      # Scheduled backups. Set SQL_BACKUP_DIR to a folder on another disk.
+      - ${SQL_BACKUP_DIR:-./sql-backups}:C:\sql-backups
     # The image bakes a HEALTHCHECK (healthcheck-sql.ps1) that reports
     # healthy only after the .bak restore/attach pass finishes; gate
     # depends_on on that, otherwise bridges boot into a half-restored DB.

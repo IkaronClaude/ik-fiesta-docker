@@ -71,6 +71,12 @@ services:
       # `bundled-sql` profile active.
       SA_PASSWORD: "${SA_PASSWORD:-}"
       ACCEPT_EULA: "Y"
+      DB_RECOVERY_MODEL: "${DB_RECOVERY_MODEL:-SIMPLE}"
+      BACKUP_INTERVAL_MINUTES: "${BACKUP_INTERVAL_MINUTES:-60}"
+      BACKUP_KEEP_HOURS: "${BACKUP_KEEP_HOURS:-48}"
+      BACKUP_KEEP_DAYS: "${BACKUP_KEEP_DAYS:-30}"
+      POINT_IN_TIME_DAYS: "${POINT_IN_TIME_DAYS:-0}"
+      LOG_BACKUP_MINUTES: "${LOG_BACKUP_MINUTES:-5}"
     volumes:
       # SQL_DATA_DIR-driven toggle:
       #   * unset (default)      -> source = "sql-data"  -> named volume
@@ -85,6 +91,8 @@ services:
       #     Survives `down -v`; only `rm -rf` the host dir nukes the DB.
       - ${SQL_DATA_DIR:-sql-data}:/var/opt/mssql
       - ${FIESTA_SERVER:?FIESTA_SERVER not set. Copy .env.example to .env and edit.}/Databases:/var/opt/mssql/backup:ro
+      # Scheduled backups. Set SQL_BACKUP_DIR to a folder on another disk.
+      - ${SQL_BACKUP_DIR:-sql-backups}:/var/opt/mssql/auto-backup
     # Image-baked HEALTHCHECK (healthcheck-sql.sh) gates depends_on below.
 
   account:
@@ -292,3 +300,5 @@ volumes:
   # host path (then the volume mount above resolves to a bind mount and
   # this declaration is a no-op).
   sql-data:
+  # Scheduled database backups, unless SQL_BACKUP_DIR points at a host path.
+  sql-backups:

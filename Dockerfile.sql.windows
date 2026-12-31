@@ -73,6 +73,7 @@ RUN New-Item -ItemType Directory -Path C:\backups -Force | Out-Null ; \
     New-Item -ItemType Directory -Path C:\sql-data -Force | Out-Null
 
 COPY setup-sql.ps1 C:/setup-sql.ps1
+COPY backup-sql.ps1 C:/backup-sql.ps1
 COPY healthcheck-sql.ps1 C:/healthcheck-sql.ps1
 
 EXPOSE 1433
@@ -89,11 +90,22 @@ HEALTHCHECK --interval=10s --timeout=10s --start-period=120s --retries=15 \
 #                 password on first boot if different.
 # RESTORE_DBS     "auto" (default) = restore any *.bak whose DB isn't present.
 #                 "0" = skip restore entirely.
+# DB_RECOVERY_MODEL         SIMPLE (default) | FULL | KEEP
+# BACKUP_INTERVAL_MINUTES   60 (default); 0 = no scheduled backups
+# BACKUP_KEEP_HOURS         48: every backup of this time is kept ...
+# BACKUP_KEEP_DAYS          30: ... then one per day
+# POINT_IN_TIME_DAYS        0 (off); N = any second of the last N days can be restored
+# LOG_BACKUP_MINUTES        5: log backups for that
+# BACKUP_OUT_DIR            C:\sql-data\auto-backup; better: a mount on another disk
 # Volumes:
 #   C:\sql-data           -- persistent DB data (named volume).
 #   C:\backups            -- your Databases\ dir, read-only is fine.
 ENV SA_PASSWORD="" \
-    RESTORE_DBS=auto
+    RESTORE_DBS=auto \
+    DB_RECOVERY_MODEL=SIMPLE \
+    BACKUP_INTERVAL_MINUTES=60 \
+    BACKUP_KEEP_HOURS=48 \
+    BACKUP_KEEP_DAYS=30
 
 LABEL org.opencontainers.image.title="fiesta-sql-runtime" \
       org.opencontainers.image.description="Bring-your-own SQL Server image with auto-restore of .bak files (Windows)" \

@@ -7,6 +7,7 @@
 # Contract (see Dockerfile.sql.windows for full docs):
 #   SA_PASSWORD   REQUIRED. sa password.
 #   RESTORE_DBS   auto | 0  -- "0" disables the restore pass entirely.
+#   DB_RECOVERY_MODEL, BACKUP_*   see backup-sql.ps1.
 
 $saPassword = $env:SA_PASSWORD
 if (-not $saPassword) {
@@ -226,6 +227,11 @@ else {
         }
     }
 }
+
+# Recovery model, then the scheduled backups in the background (see backup-sql.ps1).
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\backup-sql.ps1 model
+if ($LASTEXITCODE -ne 0) { Write-Host "WARN: setting the recovery model failed." -ForegroundColor Yellow }
+Start-Process powershell -NoNewWindow -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\backup-sql.ps1', 'loop'
 
 Write-Host "SQL Server setup complete."
 

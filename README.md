@@ -119,6 +119,55 @@ is env-var-driven:
 | `INTERNAL_HOST_<svc>` | _(unset)_                       | Per-service docker hostname for the s2s proxy rewrite. See `example/`. |
 | `S2S_PROXY_DISABLED` | `0`                              | `1` skips the baked-in s2s proxy and rewrites every s2s row to the resolved peer IP at boot (the old, node-pinned behaviour). |
 
+## Backups and the transaction log (`fiesta-sql-runtime`)
+
+A `.bak` brings its recovery model along, and the usual server files come as
+`FULL`. In `FULL`, SQL Server keeps every change in the log file until somebody
+makes a **log** backup. Nobody does by default, so the log grows until the disk
+is full and the game can no longer save (seen: a 72 MB character database with
+a 127 GB log). The image therefore switches the databases to `SIMPLE` at every
+start and backs all of them up on a schedule.
+
+| Env var                   | Default  | Description |
+|---------------------------|----------|-------------|
+| `DB_RECOVERY_MODEL`       | `SIMPLE` | `SIMPLE`: the log space is reused; you can restore to the time of a backup. `FULL`: only with your own `BACKUP LOG` schedule (or use `POINT_IN_TIME_DAYS`). `KEEP`: change nothing. A database with a log backup in the last 30 days is never switched to `SIMPLE`. |
+| `BACKUP_INTERVAL_MINUTES` | `60`     | Time between backups; this is also the most you can lose. `0` = off. |
+| `BACKUP_KEEP_HOURS`       | `48`     | Every backup of this time is kept ... |
+| `BACKUP_KEEP_DAYS`        | `30`     | ... and then the first one of each day. |
+| `POINT_IN_TIME_DAYS`      | `0`      | More than 0: any second of the last N days can be restored, see below. |
+| `LOG_BACKUP_MINUTES`      | `5`      | With `POINT_IN_TIME_DAYS`: how often the log is backed up; also the most you lose if the database disk dies (and the backups are on another one). |
+| `BACKUP_OUT_DIR`          | `/var/opt/mssql/auto-backup` (Linux), `C:\sql-data\auto-backup` (Windows) | Where they go: `<database>/<database>_<date>_<time>.bak`. |
+
+- **Mount another disk there.** By default the backups are on the same disk as
+  the databases, which helps against a mistake but not against a dead disk.
+- Each file is checked (`RESTORE VERIFYONLY`) before it gets its `.bak` name.
+  Failures are in the container log as `[backup] ERROR`; `.last-success` in the
+  backup folder has the time of the last complete run.
+- Back up now: `docker exec <container> backup-sql.sh once`
+  (Windows: `powershell -File C:\backup-sql.ps1 once`).
+- Restore: stop the game containers, then
+  `RESTORE DATABASE [World00_Character] FROM DISK = N'<file>' WITH REPLACE`.
+- A backup made while the log was huge restores with a log file of that size.
+  Make a new one after the first start with this version.
+
+### Restore to an exact second
+
+`POINT_IN_TIME_DAYS=7` keeps the databases in `FULL` and moves the log into
+small `..._log.trn` files every few minutes, so the log file itself stays small.
+Files that are not needed for the last 7 days any more are deleted. For older
+moments there are the normal backups: `BACKUP_KEEP_HOURS=720` for example keeps
+hourly ones for 30 days.
+
+```bash
+docker exec <container> backup-sql.sh restore-to World00_Character "2026-12-30 14:32:07"
+```
+
+This makes a **second** database, `World00_Character_20261230_143207`, and leaves
+the original alone, so you can look first or copy single rows back. The time is
+the container's clock (Linux: UTC unless you set `TZ`). It needs an unbroken row
+of log files: do not make other log backups beside it, and do not delete single
+files. A gap is reported, never skipped.
+
 ## Mount layout the entrypoint expects
 
 ```
@@ -355,6 +404,7 @@ the SQL and proxy images.
 |-- Dockerfile.sql.linux / .windows      # fiesta-sql-runtime
 |-- start.sh / start.ps1                 # entrypoints
 |-- setup-sql.sh / setup-sql.ps1         # SQL .bak auto-restore
+|-- backup-sql.sh / backup-sql.ps1       # recovery model + scheduled backups
 |-- build*.sh / build*.ps1               # local build wrappers
 |-- combine-manifest.sh                  # stitch multi-arch manifest
 |-- gen-proxy-config.sh / .ps1           # derive PROXY_ROUTES from ServerInfo.txt

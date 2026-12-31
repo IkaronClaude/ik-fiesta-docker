@@ -30,8 +30,9 @@ USER root
 RUN mkdir -p /var/opt/mssql/backup
 
 COPY setup-sql.sh /usr/local/bin/setup-sql.sh
+COPY backup-sql.sh /usr/local/bin/backup-sql.sh
 COPY healthcheck-sql.sh /usr/local/bin/healthcheck-sql.sh
-RUN chmod +x /usr/local/bin/setup-sql.sh /usr/local/bin/healthcheck-sql.sh
+RUN chmod +x /usr/local/bin/setup-sql.sh /usr/local/bin/backup-sql.sh /usr/local/bin/healthcheck-sql.sh
 
 EXPOSE 1433
 
@@ -47,11 +48,22 @@ HEALTHCHECK --interval=10s --timeout=10s --start-period=120s --retries=15 \
 # ACCEPT_EULA     "Y" required. Set in the image; override only if you must.
 # RESTORE_DBS     "auto" (default) = restore any *.bak whose DB isn't present.
 #                 "0" = skip restore entirely (BYO live data on the volume).
+# DB_RECOVERY_MODEL         SIMPLE (default) | FULL | KEEP
+# BACKUP_INTERVAL_MINUTES   60 (default); 0 = no scheduled backups
+# BACKUP_KEEP_HOURS         48: every backup of this time is kept ...
+# BACKUP_KEEP_DAYS          30: ... then one per day
+# POINT_IN_TIME_DAYS        0 (off); N = any second of the last N days can be restored
+# LOG_BACKUP_MINUTES        5: log backups for that
 # Volumes:
 #   /var/opt/mssql            -- persistent DB data (named volume).
 #   /var/opt/mssql/backup     -- your Databases/ dir, read-only is fine.
+#   /var/opt/mssql/auto-backup -- the scheduled backups; mount another disk here.
 ENV ACCEPT_EULA=Y \
     RESTORE_DBS=auto \
+    DB_RECOVERY_MODEL=SIMPLE \
+    BACKUP_INTERVAL_MINUTES=60 \
+    BACKUP_KEEP_HOURS=48 \
+    BACKUP_KEEP_DAYS=30 \
     MSSQL_PID=Developer
 
 LABEL org.opencontainers.image.title="fiesta-sql-runtime" \

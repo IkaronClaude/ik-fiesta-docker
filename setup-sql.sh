@@ -7,6 +7,7 @@
 # Contract (see Dockerfile.sql.linux for full docs):
 #   SA_PASSWORD   REQUIRED. sa password.
 #   RESTORE_DBS   auto | 0  -- "0" disables the restore pass entirely.
+#   DB_RECOVERY_MODEL, BACKUP_*   see backup-sql.sh.
 #
 # The backup dir is mounted, NOT copied: this image ships no DB content.
 
@@ -192,6 +193,10 @@ else
         done
     fi
 fi
+
+# Recovery model, then the scheduled backups in the background (see backup-sql.sh).
+/usr/local/bin/backup-sql.sh model || echo "WARN: setting the recovery model failed."
+/usr/local/bin/backup-sql.sh loop &
 
 echo "SQL Server setup complete."
 
