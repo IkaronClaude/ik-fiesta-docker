@@ -138,8 +138,8 @@ start and backs all of them up on a schedule.
 | `LOG_BACKUP_MINUTES`      | `5`      | With `POINT_IN_TIME_DAYS`: how often the log is backed up; also the most you lose if the database disk dies (and the backups are on another one). |
 | `BACKUP_OUT_DIR`          | `/var/opt/mssql/auto-backup` (Linux), `C:\sql-data\auto-backup` (Windows) | Where they go: `<database>/<database>_<date>_<time>.bak`. |
 
-- **Mount another disk there.** By default the backups are on the same disk as
-  the databases, which helps against a mistake but not against a dead disk.
+- **Put them on another disk**, see below. By default they are on the same disk
+  as the databases, which helps against a mistake but not against a dead disk.
 - Each file is checked (`RESTORE VERIFYONLY`) before it gets its `.bak` name.
   Failures are in the container log as `[backup] ERROR`; `.last-success` in the
   backup folder has the time of the last complete run.
@@ -149,6 +149,46 @@ start and backs all of them up on a schedule.
   `RESTORE DATABASE [World00_Character] FROM DISK = N'<file>' WITH REPLACE`.
 - A backup made while the log was huge restores with a log file of that size.
   Make a new one after the first start with this version.
+
+### `SIMPLE` or `FULL`?
+
+Both survive a crash or power cut equally well. They differ in how far back, and
+how exactly, you can go:
+
+| | `SIMPLE` (default) | `POINT_IN_TIME_DAYS=N` (`FULL` + log backups) |
+|---|---|---|
+| Restore to | the time of a backup | any second of the last N days, or the time of an older backup |
+| You lose at most | `BACKUP_INTERVAL_MINUTES` | `LOG_BACKUP_MINUTES` |
+| Needs | the one `.bak` | a `.bak` and every log file after it (`restore-to` does that) |
+
+### Backups on another disk
+
+It must be a different **physical** disk or another machine; a second drive
+letter or partition on the same disk dies with it.
+
+- **Example compose:** set the folder in `.env`, then `docker compose up -d`:
+
+  ```bash
+  SQL_BACKUP_DIR=/mnt/backup/fiesta-sql      # Linux
+  SQL_BACKUP_DIR=D:\fiesta-sql-backups       # Windows containers
+  ```
+- **`docker run`:** `-v /mnt/backup/fiesta-sql:/var/opt/mssql/auto-backup`, or for
+  Windows `-v D:\fiesta-sql-backups:C:\sql-backups -e BACKUP_OUT_DIR=C:\sql-backups`.
+- **Kubernetes:** mount a volume at `/var/opt/mssql/auto-backup`:
+
+  ```yaml
+  volumeMounts:
+    - { name: auto-backup, mountPath: /var/opt/mssql/auto-backup }
+  volumes:
+    - name: auto-backup
+      hostPath: { path: /mnt/backup/fiesta-sql, type: Directory }
+  ```
+
+**Check that the files really arrive**: run `backup-sql.sh once` and look into the
+folder on the host. Mount the disk before the container starts, otherwise the
+backups land in the empty folder on the system disk. Docker Desktop (Linux
+containers) accepts a network drive letter such as `Z:/backups` without an error,
+but the files end up in a temporary disk inside its VM and never reach the drive.
 
 ### Restore to an exact second
 
@@ -167,6 +207,31 @@ the original alone, so you can look first or copy single rows back. The time is
 the container's clock (Linux: UTC unless you set `TZ`). It needs an unbroken row
 of log files: do not make other log backups beside it, and do not delete single
 files. A gap is reported, never skipped.
+
+To put the copy in place of the original, stop all game containers first, then:
+
+```sql
+ALTER DATABASE [World00_Character] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+ALTER DATABASE [World00_Character] MODIFY NAME = [World00_Character_old];
+ALTER DATABASE [World00_Character_old] SET MULTI_USER;
+ALTER DATABASE [World00_Character_20261230_143207] MODIFY NAME = [World00_Character];
+```
+
+Run `backup-sql.sh once` right after it (that starts its row of log files), start
+the game again, and drop `World00_Character_old` when all is well.
+
+### Adding this to a server you already run
+
+The image here is SQL Server **2025**. If your databases run on an older version,
+starting them with it converts them, and there is no way back. To get only the
+backups and keep your SQL Server version, build the scripts onto your own image:
+
+```bash
+docker build -f Dockerfile.sql.addon --build-arg BASE=<your current SQL image> -t <new tag> .
+```
+
+Afterwards restart the game containers too: they do not all notice by themselves
+that the database was away.
 
 ## Mount layout the entrypoint expects
 
